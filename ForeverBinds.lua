@@ -1,6 +1,8 @@
--- Forever Binds: the WoW: Forever client re-asserts its default MOVEMENT bindings after loading
--- bindings-cache.wtf, so A/D/Q/E/arrows revert even though the file is right. This reapplies the bindings you
--- saved a moment after you enter the world, overriding that reset.
+-- Forever Binds: the WoW: Forever client re-asserts its default MOVEMENT bindings every time the world loads (login,
+-- /reload, and every loading screen after that: a teleport, a portal, an instance or battleground, a GM .tele). Its
+-- own turn/strafe code (C_KeyBindings.UpdateTurnStrafeBindingsForCharacter, run after PLAYER_ENTERING_WORLD) puts its
+-- preset back on A/D/Q/E and the arrows, so those revert even though bindings-cache.wtf is right. The server's fix
+-- (ForeverCore #513) only covers login. This reapplies the bindings you saved after any of those transitions.
 --
 -- It does nothing until you save a set: there are no built-in bindings, so installing it never changes anyone's
 -- keys by itself.
@@ -17,23 +19,40 @@ _G.ForeverBinds = FB
 local PREFIX = "|cff33ff99ForeverBinds|r: "
 local function say(msg) print(PREFIX .. msg) end
 
+-- After a world load the client's reset can land a moment later than the event, and later still on a slow load, so
+-- the saved set is checked several times while things settle. Each check only touches keys that differ.
+FB.SETTLE = { 1, 3, 9 }
+
 function FB.Saved()
     local db = ForeverBindsDB
     if type(db.bound) ~= "table" then return nil end
     return db.bound, (type(db.unbound) == "table" and db.unbound or {})
 end
 
--- Reapply the saved set. Returns how many keys it set, or nil when nothing is saved.
-function FB.Apply()
+local function actionOf(key)
+    if not GetBindingAction then return nil end
+    return GetBindingAction(key) or ""
+end
+
+-- Reapply the saved set. With force, every saved key is set; otherwise only keys whose action differs, and the set is
+-- saved only if something changed. Returns how many keys it set, or nil when nothing is saved.
+function FB.Apply(force)
     local bound, unbound = FB.Saved()
     if not bound then return nil end
     local n = 0
     for key, action in pairs(bound) do
-        SetBinding(key, action)
-        n = n + 1
+        if force or actionOf(key) ~= action then
+            SetBinding(key, action)
+            n = n + 1
+        end
     end
-    for _, key in ipairs(unbound) do SetBinding(key) end   -- clear
-    SaveBindings(GetCurrentBindingSet())
+    for _, key in ipairs(unbound) do   -- clear
+        if force or actionOf(key) ~= "" then
+            SetBinding(key)
+            n = n + 1
+        end
+    end
+    if n > 0 then SaveBindings(GetCurrentBindingSet()) end
     return n
 end
 
@@ -59,18 +78,57 @@ function FB.Clear()
 end
 
 local f = CreateFrame("Frame")
-f:RegisterEvent("PLAYER_ENTERING_WORLD")
-f:SetScript("OnEvent", function()
+local waitingForCombat = false
+
+local function after(sec, fn)
+    if C_Timer and C_Timer.After then C_Timer.After(sec, fn) else fn() end
+end
+
+-- SetBinding is protected in combat (a loading screen can end in one): wait for the fight to end.
+local function restore()
     if not FB.Saved() then return end
-    if C_Timer and C_Timer.After then C_Timer.After(1.0, FB.Apply) else FB.Apply() end
+    if InCombatLockdown and InCombatLockdown() then
+        if not waitingForCombat then
+            waitingForCombat = true
+            f:RegisterEvent("PLAYER_REGEN_ENABLED")
+        end
+        return
+    end
+    FB.Apply()
+end
+
+local function settle()
+    if not FB.Saved() then return end
+    for _, sec in ipairs(FB.SETTLE) do after(sec, restore) end
+end
+
+f:RegisterEvent("PLAYER_ENTERING_WORLD")    -- every world load, whatever caused it
+pcall(f.RegisterEvent, f, "LOADING_SCREEN_DISABLED")
+pcall(f.RegisterEvent, f, "NOTIFY_TURN_STRAFE_CHANGE")   -- the client changed its turn/strafe keys
+f:SetScript("OnEvent", function(self, event)
+    if event == "PLAYER_REGEN_ENABLED" then
+        self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        waitingForCombat = false
+        restore()
+    elseif event == "NOTIFY_TURN_STRAFE_CHANGE" then
+        after(0.5, restore)
+    else
+        settle()
+    end
 end)
+
+-- The reset itself: put the saved set back right after the client's turn/strafe code runs, whatever triggered it.
+-- Deferred to the next frame so our SetBinding calls are not part of the client's call.
+if hooksecurefunc and C_KeyBindings and type(C_KeyBindings.UpdateTurnStrafeBindingsForCharacter) == "function" then
+    pcall(hooksecurefunc, C_KeyBindings, "UpdateTurnStrafeBindingsForCharacter", function() after(0, restore) end)
+end
 
 local function slash(msg)
     msg = (msg or ""):lower():gsub("%s+", "")
     if msg == "save" then
-        say("saved " .. FB.Save() .. " bindings. They're reapplied every time you log in.")
+        say("saved " .. FB.Save() .. " bindings. They're reapplied after every login and loading screen.")
     elseif msg == "apply" then
-        local n = FB.Apply()
+        local n = FB.Apply(true)
         say(n and ("reapplied " .. n .. " bindings.") or "nothing saved yet. Set your keys, then /binds save.")
     elseif msg == "list" then
         local bound, unbound = FB.Saved()
