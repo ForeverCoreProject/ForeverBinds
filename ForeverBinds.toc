@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: Forever Binds
-## Notes: Reapplies your saved keybindings after login (fixes movement keys reverting on the Forever client). /binds save
+## Notes: Reapplies your saved keybindings after login and every loading screen (fixes movement keys reverting on the Forever client). /binds save
 ## Author: blairham
 ## Version: 1.0.0
 ## SavedVariablesPerCharacter: ForeverBindsDB
