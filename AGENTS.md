@@ -23,5 +23,5 @@ apply.
 - `.github/workflows/ci.yml` runs `make test` under Lua 5.1 (the game's version) on every push and PR.
 - **Releasing is a `vX.Y.Z` tag** (the first is `v0.0.0`). `release.yml` stamps the tag's version into the TOC,
   runs `make package`, and publishes `ForeverBinds-<version>.zip` with a `release.json` marking it as the WoW Forever
-  (interface 16001) build. The launcher's Addons tab finds it because the website lists `blairham/ForeverBinds` in its
+  (interface 16001) build. The launcher's Addons tab finds it because the website lists `TrinityForeverCore/addon-forever-binds` in its
   `sources.json` and reads the latest release, so a new tag is all an update needs.
